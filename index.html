@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple MindMap App</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        body {
+            overflow: hidden;
+            background-color: #f4f7f6;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        /* Toolbar */
+        #toolbar {
+            position: fixed;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: white;
+            padding: 10px 20px;
+            border-radius: 30px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            display: flex;
+            gap: 10px;
+            z-index: 1000;
+        }
+        button {
+            padding: 8px 15px;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+        .btn-add { background: #3b82f6; color: white; }
+        .btn-add:hover { background: #2563eb; }
+        .btn-del { background: #ef4444; color: white; }
+        .btn-del:hover { background: #dc2626; }
+        .btn-save { background: #10b981; color: white; }
+        .btn-save:hover { background: #059669; }
+        .btn-reset { background: #64748b; color: white; }
+        .btn-reset:hover { background: #475569; }
+
+        /* Canvas & SVG */
+        #canvas {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+        svg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        path {
+            fill: none;
+            stroke: #94a3b8;
+            stroke-width: 2.5px;
+        }
+
+        /* MindMap Nodes */
+        .node {
+            position: absolute;
+            background: white;
+            border: 2px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 10px 18px;
+            min-width: 120px;
+            text-align: center;
+            cursor: grab;
+            user-select: none;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            transition: border-color 0.2s, box-shadow 0.2s;
+            transform: translate(-50%, -50%);
+        }
+        .node:active {
+            cursor: grabbing;
+        }
+        .node.selected {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.2);
+        }
+        .node.root {
+            background: #1e293b;
+            color: white;
+            border-color: #0f172a;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .node-input {
+            border: none;
+            background: transparent;
+            text-align: center;
+            font-size: inherit;
+            font-weight: inherit;
+            color: inherit;
+            outline: none;
+            width: 100%;
+        }
+        .hint {
+            position: fixed;
+            bottom: 15px;
+            left: 20px;
+            color: #64748b;
+            font-size: 13px;
+            background: rgba(255,255,255,0.8);
+            padding: 5px 10px;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="toolbar">
+        <button class="btn-add" onclick="addChildNode()">+ Add Node</button>
+        <button class="btn-del" onclick="deleteSelectedNode()">Delete</button>
+        <button class="btn-save" onclick="exportJSON()">Export JSON</button>
+        <button class="btn-reset" onclick="resetMap()">Reset</button>
+    </div>
+
+    <div id="canvas">
+        <svg id="connections"></svg>
+        <div id="nodes-container"></div>
+    </div>
+
+    <div class="hint">
+        💡 <b>Click</b> to select | <b>Double-Click</b> to edit text | <b>Drag</b> to move
+    </div>
+
+    <script>
+        const nodesContainer = document.getElementById('nodes-container');
+        const svg = document.getElementById('connections');
+        
+        let nodes = [];
+        let selectedNodeId = null;
+        let isDragging = false;
+        let dragNodeId = null;
+
+        // Initial Data
+        const defaultNodes = [
+            { id: '1', text: 'Main Idea', x: window.innerWidth / 2, y: window.innerHeight / 2, parentId: null },
+            { id: '2', text: 'Topic 1', x: window.innerWidth / 2 - 200, y: window.innerHeight / 2 - 100, parentId: '1' },
+            { id: '3', text: 'Topic 2', x: window.innerWidth / 2 + 200, y: window.innerHeight / 2 + 100, parentId: '1' }
+        ];
+
+        // Load from LocalStorage or use default
+        function init() {
+            const saved = localStorage.getItem('mindmap_data');
+            nodes = saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(defaultNodes));
+            selectedNodeId = '1';
+            render();
+        }
+
+        function saveToLocal() {
+            localStorage.setItem('mindmap_data', JSON.stringify(nodes));
+        }
+
+        // Render Nodes and Lines
+        function render() {
+            nodesContainer.innerHTML = '';
+            svg.innerHTML = '';
+
+            // Draw Curves
+            nodes.forEach(node => {
+                if (node.parentId) {
+                    const parent = nodes.find(n => n.id === node.parentId);
+                    if (parent) {
+                        drawCurve(parent.x, parent.y, node.x, node.y);
+                    }
+                }
+            });
+
+            // Draw Nodes
+            nodes.forEach(node => {
+                const el = document.createElement('div');
+                el.className = `node ${node.parentId === null ? 'root' : ''} ${node.id === selectedNodeId ? 'selected' : ''}`;
+                el.style.left = `${node.x}px`;
+                el.style.top = `${node.y}px`;
+                el.innerText = node.text;
+
+                // Select & Drag Start
+                el.addEventListener('mousedown', (e) => {
+                    if (e.target.tagName === 'INPUT') return;
+                    selectedNodeId = node.id;
+                    isDragging = true;
+                    dragNodeId = node.id;
+                    render();
+                });
+
+                // Double Click to Edit
+                el.addEventListener('dblclick', () => {
+                    const input = document.createElement('input');
+                    input.className = 'node-input';
+                    input.value = node.text;
+                    el.innerHTML = '';
+                    el.appendChild(input);
+                    input.focus();
+
+                    const saveText = () => {
+                        node.text = input.value.trim() || 'Untitled';
+                        saveToLocal();
+                        render();
+                    };
+
+                    input.addEventListener('blur', saveText);
+                    input.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') saveText();
+                    });
+                });
+
+                nodesContainer.appendChild(el);
+            });
+        }
+
+        // Draw Bezier Curve between nodes
+        function drawCurve(x1, y1, x2, y2) {
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            const dx = Math.abs(x2 - x1) * 0.5;
+            const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+            path.setAttribute('d', d);
+            svg.appendChild(path);
+        }
+
+        // Mouse Move for Dragging
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging || !dragNodeId) return;
+            const node = nodes.find(n => n.id === dragNodeId);
+            if (node) {
+                node.x = e.clientX;
+                node.y = e.clientY;
+                render();
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (isDragging) {
+                isDragging = false;
+                dragNodeId = null;
+                saveToLocal();
+            }
+        });
+
+        // Add Child Node
+        function addChildNode() {
+            if (!selectedNodeId) return alert('Please select a node first!');
+            const parent = nodes.find(n => n.id === selectedNodeId);
+            const angle = Math.random() * Math.PI * 2;
+            const distance = 150;
+            
+            const newNode = {
+                id: Date.now().toString(),
+                text: 'New Idea',
+                x: parent.x + Math.cos(angle) * distance,
+                y: parent.y + Math.sin(angle) * distance,
+                parentId: parent.id
+            };
+            
+            nodes.push(newNode);
+            selectedNodeId = newNode.id;
+            saveToLocal();
+            render();
+        }
+
+        // Delete Selected Node & its children
+        function deleteSelectedNode() {
+            if (!selectedNodeId) return;
+            if (selectedNodeId === '1') return alert('Cannot delete the Main Idea!');
+
+            const toDelete = new Set([selectedNodeId]);
+            let added = true;
+            while (added) {
+                added = false;
+                nodes.forEach(n => {
+                    if (toDelete.has(n.parentId) && !toDelete.has(n.id)) {
+                        toDelete.add(n.id);
+                        added = true;
+                    }
+                });
+            }
+
+            nodes = nodes.filter(n => !toDelete.has(n.id));
+            selectedNodeId = '1';
+            saveToLocal();
+            render();
+        }
+
+        // Export as JSON
+        function exportJSON() {
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(nodes, null, 2));
+            const downloadAnchor = document.createElement('a');
+            downloadAnchor.setAttribute("href", dataStr);
+            downloadAnchor.setAttribute("download", "mindmap.json");
+            document.body.appendChild(downloadAnchor);
+            downloadAnchor.click();
+            downloadAnchor.remove();
+        }
+
+        // Reset Map
+        function resetMap() {
+            if (confirm('Reset MindMap to default?')) {
+                nodes = JSON.parse(JSON.stringify(defaultNodes));
+                selectedNodeId = '1';
+                saveToLocal();
+                render();
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>
